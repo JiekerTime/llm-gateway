@@ -102,10 +102,17 @@ class OllamaBackend(BaseBackend):
             usage=usage,
         )
 
+    async def close(self) -> None:
+        await self._client.aclose()
+
     async def health_check(self) -> bool:
         try:
             resp = await self._client.get(f"{self._base_url}/api/tags")
-            return resp.status_code == 200
+            resp.raise_for_status()
+            return bool(self.default_model) and any(
+                self.default_model in (item.get("name"), item.get("model"))
+                for item in resp.json().get("models", []) if isinstance(item, dict)
+            )
         except Exception:
             return False
 

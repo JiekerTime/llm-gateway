@@ -45,19 +45,13 @@ data_runtime/
 *.key
 
 # ---------------------------------------------------------------------------
-# Deploy script (contains homeserver credentials and IPs)
-# ---------------------------------------------------------------------------
+# Local configuration and generated state
 deploy.sh
-
-# ---------------------------------------------------------------------------
-# Private local helper files (local only, never committed)
-# ---------------------------------------------------------------------------
 AGENTS.md
 CLAUDE.md
-
-# ---------------------------------------------------------------------------
-# NOT ignored (keep in repo):
-#   config.yaml      — configuration template, no real secrets
-#   deploy.sh        — deployment script
-#   README.md        — project documentation
-# ---------------------------------------------------------------------------
+config.local*.yaml
+*.db*
+*.sqlite*
+*.jsonl
+.pytest_cache/
+secrets/

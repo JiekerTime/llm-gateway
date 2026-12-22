@@ -136,11 +136,11 @@ class PromptLoggerTests(unittest.TestCase):
         with TemporaryDirectory() as log_dir:
             logger = PromptLogger(log_dir=log_dir, enabled=True)
             logger.log_call(
-                caller="gp/weekly-health",
+                caller="demo/review",
                 backend="deepseek",
                 model="deepseek-v4-flash",
-                role_card="gp-default-expert",
-                session_id="sess_gp",
+                role_card="demo-reviewer",
+                session_id="sess_demo",
                 prompt_tokens=100,
                 completion_tokens=50,
                 cache_hit_tokens=40,
@@ -148,7 +148,7 @@ class PromptLoggerTests(unittest.TestCase):
                 status="ok",
             )
             logger.log_call(
-                caller="media/subtitle",
+                caller="reader/summary",
                 backend="deepseek",
                 model="deepseek-v4-pro",
                 prompt_tokens=20,
@@ -164,22 +164,22 @@ class PromptLoggerTests(unittest.TestCase):
 
             self.assertEqual(analysis["total"]["calls"], 2)
             self.assertEqual(analysis["total"]["total_tokens"], 180)
-            self.assertEqual(analysis["by_service"][0]["service"], "group-portrait")
+            self.assertEqual(analysis["by_service"][0]["service"], "demo")
             self.assertEqual(analysis["by_service"][0]["total_tokens"], 150)
-            self.assertEqual(analysis["by_source"][0]["source"], "gp")
+            self.assertEqual(analysis["by_source"][0]["source"], "demo")
             self.assertEqual(analysis["by_source"][0]["total_tokens"], 150)
-            self.assertEqual(analysis["by_source"][0]["top_callers"][0]["caller"], "gp/weekly-health")
-            self.assertEqual(analysis["by_caller"][0]["caller"], "gp/weekly-health")
+            self.assertEqual(analysis["by_source"][0]["top_callers"][0]["caller"], "demo/review")
+            self.assertEqual(analysis["by_caller"][0]["caller"], "demo/review")
             self.assertEqual(analysis["by_model"][0]["model"], "deepseek-v4-flash")
-            self.assertEqual(analysis["by_role_card"][0]["role_card"], "gp-default-expert")
-            self.assertEqual(analysis["by_session"][0]["session"], "sess_gp")
-            self.assertEqual(analysis["recent_heavy_calls"][0]["caller"], "gp/weekly-health")
-            self.assertEqual(analysis["recent_heavy_calls"][0]["service"], "group-portrait")
+            self.assertEqual(analysis["by_role_card"][0]["role_card"], "demo-reviewer")
+            self.assertEqual(analysis["by_session"][0]["session"], "sess_demo")
+            self.assertEqual(analysis["recent_heavy_calls"][0]["caller"], "demo/review")
+            self.assertEqual(analysis["recent_heavy_calls"][0]["service"], "demo")
 
     def test_usage_analysis_supports_caller_prefix_filter(self) -> None:
         logger = PromptLogger(enabled=False)
         logger.log_call(
-            caller="gp/weekly-health",
+            caller="demo/review",
             backend="deepseek",
             model="deepseek-v4-flash",
             prompt_tokens=100,
@@ -188,7 +188,7 @@ class PromptLoggerTests(unittest.TestCase):
             status="ok",
         )
         logger.log_call(
-            caller="media/subtitle",
+            caller="reader/summary",
             backend="deepseek",
             model="deepseek-v4-flash",
             prompt_tokens=20,
@@ -199,17 +199,17 @@ class PromptLoggerTests(unittest.TestCase):
 
         analysis = logger.get_usage_analysis(
             since=datetime.now(timezone.utc) - timedelta(hours=1),
-            caller="gp/",
+            caller="demo/",
         )
 
         self.assertEqual(analysis["total"]["calls"], 1)
-        self.assertEqual(analysis["by_service"][0]["service"], "group-portrait")
-        self.assertEqual(analysis["by_source"][0]["source"], "gp")
+        self.assertEqual(analysis["by_service"][0]["service"], "demo")
+        self.assertEqual(analysis["by_source"][0]["source"], "demo")
 
-    def test_usage_analysis_maps_media_autoheal_to_homeserver_service(self) -> None:
+    def test_usage_analysis_keeps_unrelated_service_names_separate(self) -> None:
         logger = PromptLogger(enabled=False)
         logger.log_call(
-            caller="hs-media-autoheal",
+            caller="worker/batch",
             backend="deepseek",
             model="deepseek-v4-flash",
             prompt_tokens=20,
@@ -222,7 +222,7 @@ class PromptLoggerTests(unittest.TestCase):
             since=datetime.now(timezone.utc) - timedelta(hours=1),
         )
 
-        self.assertEqual(analysis["by_service"][0]["service"], "homeserver-cli/media-autoheal")
+        self.assertEqual(analysis["by_service"][0]["service"], "worker")
 
 
 class IncrementalJSONParserTests(unittest.TestCase):

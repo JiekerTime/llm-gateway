@@ -23,7 +23,7 @@ class PromptLogger:
         self,
         log_dir: str = "logs/llm_calls",
         enabled: bool = True,
-        include_content: bool = True,
+        include_content: bool = False,
         max_content_chars: int = 4000,
     ) -> None:
         self._log_dir = log_dir
@@ -367,48 +367,8 @@ def _caller_source(caller: Any) -> str:
 
 
 def _caller_service(caller: Any) -> str:
-    caller_str = str(caller or "").strip()
-    source = _caller_source(caller_str)
-
-    if caller_str == "hs-media-autoheal":
-        return "homeserver-cli/media-autoheal"
-
-    group_portrait_sources = {
-        "batch",
-        "clash",
-        "dispatcher",
-        "editor_evolution",
-        "eval",
-        "executor",
-        "feed",
-        "gap",
-        "gp",
-        "hunt",
-        "interactive",
-        "ingest",
-        "knowledge_access",
-        "meeting_service",
-        "meeting",
-        "merger",
-        "query",
-        "reflection",
-        "research_protocol",
-        "routing",
-        "runtime",
-        "search_decompose",
-        "server",
-        "steering",
-        "writing",
-    }
-    if source in group_portrait_sources:
-        return "group-portrait"
-
-    if source in {"media", "subtitle"}:
-        return "homeserver-media"
-    if source == "codex":
-        return "operator/codex"
-
-    return source or "unknown"
+    # Keep the existing dashboard fields without embedding a deployment's topology.
+    return _caller_source(caller)
 
 
 def _entry_total_tokens(entry: dict[str, Any]) -> int:

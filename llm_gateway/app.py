@@ -5,7 +5,7 @@ Responsibilities:
 - Load config.yaml, initialise all backends / router / circuit breakers /
   token store / prompt logger
 - Global + per-backend concurrency control
-- API-key authentication (all endpoints except /health)
+- API-key authentication for operations and data. Public liveness and HTML shell.
 - Fallback chain: primary backend → next in chain → … → HTTP 502
 - Retry with exponential backoff
 - Endpoints: /chat, /health, /status, /stats, /logs
@@ -15,19 +15,24 @@ from __future__ import annotations
 
 import asyncio
 import json
+import secrets
 import logging
 import time
 from dataclasses import dataclass
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from json import JSONDecodeError
 from uuid import uuid4
 
-from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 from llm_gateway.backends import BaseBackend, create_backend
+from llm_gateway.backends.openai_responses import OpenAIResponses, ProviderRefusal, PublicText, Settings
+from llm_gateway.core.daily_tokens import BudgetExceeded
 from llm_gateway.config import load_config
 from llm_gateway.core.circuit_breaker import CircuitBreaker
 from llm_gateway.core.incremental_json import IncrementalJSONParser
@@ -67,6 +72,7 @@ logger = logging.getLogger("llm-gw.server")
 # ---------------------------------------------------------------------------
 
 _config: dict = {}
+_responses: OpenAIResponses | None = None
 _backends: dict[str, BaseBackend] = {}
 _breakers: dict[str, CircuitBreaker] = {}
 _router: Router = Router()
@@ -93,85 +99,96 @@ class _PreparedChat:
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
-    global _config, _backends, _breakers, _router
+    global _config, _backends, _breakers, _router, _responses
     global _token_store, _prompt_logger, _global_semaphore, _start_time
     global _role_card_registry, _session_manager
 
-    _start_time = time.monotonic()
-    _config = load_config()
+    async with AsyncExitStack() as stack:
+        _start_time = time.monotonic()
+        _config = load_config()
 
-    # --- backends ---
-    for backend_name, backend_cfg in _config.get("backends", {}).items():
-        _backends[backend_name] = create_backend(backend_name, backend_cfg)
-        logger.info("[LLM-GW] backend=%s type=%s loaded", backend_name, backend_cfg.get("type"))
+        _backends = {}
+        _breakers = {}
+        _responses = None
+        if "openai_responses" in _config:
+            settings = Settings.model_validate(_config["openai_responses"])
+            _responses = OpenAIResponses(settings)
+            stack.push_async_callback(_responses.close)
 
-    # --- circuit breakers (per-backend) ---
-    cb_cfg = _config.get("circuit_breaker", {})
-    for backend_name in _backends:
-        _breakers[backend_name] = CircuitBreaker(
-            backend_name=backend_name,
-            failure_threshold=cb_cfg.get("failure_threshold", 5),
-            recovery_timeout_s=cb_cfg.get("recovery_timeout_s", 60),
-            half_open_limit=cb_cfg.get("half_open_limit", 1),
+        # --- backends ---
+        for backend_name, backend_cfg in _config.get("backends", {}).items():
+            _backends[backend_name] = create_backend(backend_name, backend_cfg)
+            stack.push_async_callback(_backends[backend_name].close)
+            logger.info("[LLM-GW] backend=%s type=%s loaded", backend_name, backend_cfg.get("type"))
+
+        # --- circuit breakers (per-backend) ---
+        cb_cfg = _config.get("circuit_breaker", {})
+        for backend_name in _backends:
+            _breakers[backend_name] = CircuitBreaker(
+                backend_name=backend_name,
+                failure_threshold=cb_cfg.get("failure_threshold", 5),
+                recovery_timeout_s=cb_cfg.get("recovery_timeout_s", 60),
+                half_open_limit=cb_cfg.get("half_open_limit", 1),
+            )
+
+        # --- router ---
+        _router = Router.from_config(_config)
+
+        # --- role cards ---
+        rc_cfg = _config.get("role_cards", {})
+        _role_card_registry = RoleCardRegistry()
+        _role_card_registry.load_from_config(rc_cfg.get("cards", {}))
+        _role_card_registry.load_from_directory(rc_cfg.get("card_dir", ""))
+
+        # --- token store ---
+        ta_cfg = _config.get("token_accounting", {})
+        pricing_cfg = _config.get("pricing", {})
+        _token_store = TokenStore(
+            stats_file=ta_cfg.get("stats_file", "logs/token_stats.json"),
+            flush_interval_s=ta_cfg.get("flush_interval_s", 300),
+            pricing=pricing_cfg,
+        )
+        _token_store.start_flush_loop()
+        stack.push_async_callback(_token_store.shutdown)
+
+        # --- prompt logger ---
+        pl_cfg = _config.get("prompt_logging", {})
+        _prompt_logger = PromptLogger(
+            log_dir=pl_cfg.get("log_dir", "logs/llm_calls"),
+            enabled=pl_cfg.get("enabled", True),
+            include_content=pl_cfg.get("include_content") is True,
+            max_content_chars=pl_cfg.get("max_content_chars", 4000),
         )
 
-    # --- router ---
-    _router = Router.from_config(_config)
+        # --- global semaphore ---
+        max_concurrent = _config.get("concurrency", {}).get("max_concurrent", 20)
+        _global_semaphore = asyncio.Semaphore(max_concurrent)
 
-    # --- role cards ---
-    rc_cfg = _config.get("role_cards", {})
-    _role_card_registry = RoleCardRegistry()
-    _role_card_registry.load_from_config(rc_cfg.get("cards", {}))
-    _role_card_registry.load_from_directory(rc_cfg.get("card_dir", ""))
+        # --- session manager ---
+        sessions_cfg = _config.get("sessions", {})
+        if sessions_cfg.get("enabled", False):
+            _session_manager = SessionManager(
+                db_path=sessions_cfg.get("db_path", "data_runtime/sessions.db"),
+                default_ttl_hours=sessions_cfg.get("default_ttl_hours", 24),
+                cleanup_interval_s=sessions_cfg.get("cleanup_interval_s", 3600),
+            )
+            _session_manager.start_cleanup_loop()
+            stack.push_async_callback(_session_manager.shutdown)
+        else:
+            _session_manager = None
 
-    # --- token store ---
-    ta_cfg = _config.get("token_accounting", {})
-    pricing_cfg = _config.get("pricing", {})
-    _token_store = TokenStore(
-        stats_file=ta_cfg.get("stats_file", "logs/token_stats.jsonl"),
-        flush_interval_s=ta_cfg.get("flush_interval_s", 300),
-        pricing=pricing_cfg,
-    )
-    _token_store.start_flush_loop()
-
-    # --- prompt logger ---
-    pl_cfg = _config.get("prompt_logging", {})
-    _prompt_logger = PromptLogger(
-        log_dir=pl_cfg.get("log_dir", "logs/llm_calls"),
-        enabled=pl_cfg.get("enabled", True),
-        include_content=pl_cfg.get("include_content", True),
-        max_content_chars=pl_cfg.get("max_content_chars", 4000),
-    )
-
-    # --- global semaphore ---
-    max_concurrent = _config.get("concurrency", {}).get("max_concurrent", 20)
-    _global_semaphore = asyncio.Semaphore(max_concurrent)
-
-    # --- session manager ---
-    sessions_cfg = _config.get("sessions", {})
-    if sessions_cfg.get("enabled", False):
-        _session_manager = SessionManager(
-            db_path=sessions_cfg.get("db_path", "data_runtime/sessions.db"),
-            default_ttl_hours=sessions_cfg.get("default_ttl_hours", 24),
-            cleanup_interval_s=sessions_cfg.get("cleanup_interval_s", 3600),
+        logger.info(
+            "[LLM-GW] started  port=%s  backends=%s  rules=%d  max_concurrent=%d",
+            _config.get("port", 8525),
+            list(_backends.keys()),
+            _router.rule_count,
+            max_concurrent,
         )
-        _session_manager.start_cleanup_loop()
-    else:
-        _session_manager = None
 
-    logger.info(
-        "[LLM-GW] started  port=%s  backends=%s  rules=%d  max_concurrent=%d",
-        _config.get("port", 8525),
-        list(_backends.keys()),
-        _router.rule_count,
-        max_concurrent,
-    )
-
-    yield  # --- app is running ---
-
-    if _session_manager is not None:
-        await _session_manager.shutdown()
-    await _token_store.shutdown()
+        try:
+            yield
+        finally:
+            _responses = None
     logger.info("[LLM-GW] shutdown complete")
 
 # ---------------------------------------------------------------------------
@@ -180,7 +197,7 @@ async def lifespan(application: FastAPI):
 
 app = FastAPI(
     title="llm-gateway",
-    version="0.1.0",
+    version="0.2.0",
     lifespan=lifespan,
 )
 
@@ -189,14 +206,67 @@ app = FastAPI(
 # ---------------------------------------------------------------------------
 
 def _check_api_key(x_api_key: str = Header(default="")) -> str:
-    expected = _config.get("api_key", "lg_llm_gateway_2026")
-    if x_api_key != expected:
+    expected = _config.get("api_key")
+    if not expected or not secrets.compare_digest(x_api_key.encode(), expected.encode()):
         raise HTTPException(status_code=401, detail="Invalid or missing API key")
     return x_api_key
 
 # ---------------------------------------------------------------------------
 # POST /chat
 # ---------------------------------------------------------------------------
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    if request.scope.get("route") and request.scope["route"].path == "/responses/text":
+        return JSONResponse(status_code=422, content={"detail": "Invalid public text request"})
+    return await request_validation_exception_handler(request, exc)
+
+
+@app.post("/responses/text")
+async def public_text(request: PublicText, x_api_key: str = Header(default="")):
+    _check_api_key(x_api_key)
+    provider = _responses
+    if provider is None:
+        raise HTTPException(status_code=503, detail="Public text route disabled")
+    started = time.monotonic()
+    try:
+        async with _global_semaphore:
+            result = await provider.generate(request)
+    except BudgetExceeded:
+        raise HTTPException(status_code=429, detail="Daily token budget exceeded") from None
+    except ProviderRefusal:
+        raise HTTPException(status_code=403, detail="Provider declined request") from None
+    except Exception as exc:
+        logger.warning("Public text request failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="Public text request failed") from None
+
+    elapsed = int((time.monotonic() - started) * 1000)
+    usage = result.usage
+    counters = dict(
+        caller="public/text", model=provider.model, prompt_tokens=usage.prompt_tokens,
+        completion_tokens=usage.completion_tokens, cache_hit_tokens=usage.cache_hit_tokens,
+    )
+    await _token_store.record(**counters, cache_miss_tokens=usage.cache_miss_tokens)
+    _prompt_logger.log_call(**counters, backend="openai_responses", latency_ms=elapsed, status="ok")
+    return ChatResponse(
+        content=result.content, backend="openai_responses", model=provider.model,
+        usage=usage, latency_ms=elapsed, caller="public/text",
+    )
+
+
+@app.get("/ready")
+async def ready(x_api_key: str = Header(default="")):
+    """Probe the default chat backend. Never submit a generation request."""
+    _check_api_key(x_api_key)
+    name = _router.default_backend
+    backend = _backends.get(name)
+    try:
+        healthy = backend is not None and await asyncio.wait_for(backend.health_check(), 5)
+    except Exception:
+        healthy = False
+    return JSONResponse(status_code=200 if healthy else 503,
+                        content={"ready": healthy, "backend": name})
+
 
 @app.post("/chat")
 async def chat(request: ChatRequest, x_api_key: str = Header(default="")):
@@ -327,7 +397,7 @@ async def _chat_sync(request: ChatRequest):
 
             except Exception as exc:
                 await breaker.record_failure()
-                error_msg = f"{backend_name}: {type(exc).__name__}: {exc}"
+                error_msg = f"{backend_name}: {type(exc).__name__}"
                 errors.append(error_msg)
                 logger.warning(
                     "[LLM-GW] caller=%s backend=%s attempt=%d/%d error=%s",
@@ -580,7 +650,7 @@ async def _chat_stream(request: ChatRequest):
                     return
                 except Exception as exc:
                     await breaker.record_failure()
-                    error_msg = f"{backend_name}: {type(exc).__name__}: {exc}"
+                    error_msg = f"{backend_name}: {type(exc).__name__}"
                     errors.append(error_msg)
                     logger.warning(
                         "[LLM-GW] caller=%s backend=%s attempt=%d/%d stream_error=%s",
@@ -727,7 +797,7 @@ async def status(x_api_key: str = Header(default="")):
     for name, backend in _backends.items():
         breaker = _breakers.get(name)
         backend_statuses[name] = BackendStatus(
-            status="ok",
+            status="unprobed",
             model=backend.default_model,
             circuit_state=breaker.state.value if breaker else "unknown",
             consecutive_failures=breaker.consecutive_failures if breaker else 0,

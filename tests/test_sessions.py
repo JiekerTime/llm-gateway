@@ -15,8 +15,8 @@ class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
         db_path = Path(self._tmpdir.name) / "sessions.db"
         self.manager = SessionManager(db_path=str(db_path), default_ttl_hours=12, cleanup_interval_s=60)
         self.role_card = RoleCard(
-            name="gp-expert",
-            system_prompt="You are the shared GP expert persona.",
+            name="demo-reviewer",
+            system_prompt="You are the shared demo reviewer persona.",
             constraints=RoleCardDimension(content="Stay precise.", priority=1),
             max_history_turns=2,
             max_history_tokens=1000,
@@ -28,34 +28,34 @@ class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
     async def test_get_or_create_binds_role_card_and_caller(self) -> None:
         session = await self.manager.get_or_create(
             session_id="sess_1",
-            role_card="gp-expert",
-            caller="gp/task",
+            role_card="demo-reviewer",
+            caller="demo/task",
             dimension_overrides={"scenario": "Handle ops triage."},
         )
 
-        self.assertEqual(session.role_card, "gp-expert")
-        self.assertEqual(session.caller, "gp/task")
+        self.assertEqual(session.role_card, "demo-reviewer")
+        self.assertEqual(session.caller, "demo/task")
         self.assertEqual(session.dimension_overrides["scenario"], "Handle ops triage.")
 
         with self.assertRaisesRegex(ValueError, "role_card"):
             await self.manager.get_or_create(
                 session_id="sess_1",
                 role_card="other-card",
-                caller="gp/task",
+                caller="demo/task",
             )
 
         with self.assertRaisesRegex(ValueError, "caller"):
             await self.manager.get_or_create(
                 session_id="sess_1",
-                role_card="gp-expert",
+                role_card="demo-reviewer",
                 caller="other/task",
             )
 
     async def test_build_full_messages_keeps_role_prompt_and_recent_history(self) -> None:
         session = await self.manager.get_or_create(
             session_id="sess_2",
-            role_card="gp-expert",
-            caller="gp/task",
+            role_card="demo-reviewer",
+            caller="demo/task",
         )
         await self.manager.append_messages(
             session_id="sess_2",
@@ -79,7 +79,7 @@ class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
         )
 
         contents = [message["content"] for message in full_messages]
-        self.assertIn("You are the shared GP expert persona.", full_messages[0]["content"])
+        self.assertIn("You are the shared demo reviewer persona.", full_messages[0]["content"])
         self.assertNotIn("turn1 user", contents)
         self.assertIn("turn2 user", contents)
         self.assertIn("turn3 assistant", contents)
@@ -88,8 +88,8 @@ class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
     async def test_append_messages_skips_system_and_tracks_usage(self) -> None:
         await self.manager.get_or_create(
             session_id="sess_3",
-            role_card="gp-expert",
-            caller="gp/task",
+            role_card="demo-reviewer",
+            caller="demo/task",
         )
         await self.manager.append_messages(
             session_id="sess_3",

@@ -5,7 +5,9 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY . .
+COPY llm_gateway/ ./llm_gateway/
+COPY data/role_cards/demo-reviewer.yaml ./data/role_cards/demo-reviewer.yaml
+COPY config.yaml .
 
 EXPOSE 8525
 

@@ -1,15 +1,10 @@
+# 会话与角色卡设计
 
-# Session 管理 & 多维角色卡 — 设计方案
-
-> **状态**: 已实现并部署  
-> **创建时间**: 2026-04-11  
-> **最后更新**: 2026-04-11
-
----
+本文保留早期设计和示例。当前默认关闭会话，启用方式和鉴权以 [README](README.md) 和 [示例配置](config.yaml) 为准。公开文本入口不支持会话。
 
 ## 背景
 
-当前 llm-gateway 是**完全无状态**的：每次 `/chat` 请求，caller 必须把完整的 `messages` 数组（含 system prompt + 全部历史）传过来。对于角色扮演等长对话场景，这导致：
+早期 llm-gateway 没有会话状态，每次 `/chat` 请求，caller 必须把完整的 `messages` 数组（含 system prompt + 全部历史）传过来。对于角色扮演等长对话场景，这导致：
 
 - Token 浪费（角色卡 + 历史每次重传）
 - 上下文窗口溢出需 caller 自行截断
@@ -45,8 +40,7 @@ data_runtime/
 ├── sessions.db               ← SQLite 持久化
 data/
 └── role_cards/               ← 独立角色卡文件目录
-    ├── cat-girl.yaml
-    └── coder.yaml
+    └── demo-reviewer.yaml
 ```
 
 ---
@@ -253,33 +247,7 @@ sessions:
 
 role_cards:
   card_dir: "data/role_cards"    # 独立文件目录
-  cards:                         # 内联定义（短卡）
-    cat-girl:
-      display_name: "猫娘"
-      personality:
-        content: "你是一只可爱的猫娘，说话要带喵~，性格活泼"
-        priority: 0
-      knowledge:
-        content: "你了解各种猫的品种和习性"
-        priority: 1
-      constraints:
-        content: "不要使用粗鲁的语言；始终保持角色"
-        priority: 2
-      style:
-        content: "回复简短可爱，多用颜文字"
-        priority: 3
-      max_history_turns: 100
-
-    coder:
-      display_name: "程序员助手"
-      personality:
-        content: "你是一个资深全栈工程师"
-      knowledge:
-        content: "精通 Python, TypeScript, Go"
-      constraints:
-        content: "代码必须有类型注解和错误处理"
-      style:
-        content: "先给结论，再给代码，最后解释"
+  cards: {}  # 使用随附的 demo-reviewer.yaml
 ```
 
 ---
@@ -288,41 +256,46 @@ role_cards:
 
 ```bash
 # 1. 创建 session
-curl -X POST http://localhost:8525/sessions \
-  -H "X-API-Key: <key>" \
-  -d '{"role_card": "cat-girl", "caller": "app/chat"}'
-# → {"session_id": "sess_abc123", "role_card": "cat-girl", ...}
+curl -X POST http://127.0.0.1:8525/sessions \
+  -H "X-API-Key: $LLM_GATEWAY_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"role_card": "demo-reviewer", "caller": "app/chat"}'
+# → {"session_id": "sess_abc123", "role_card": "demo-reviewer", ...}
 
 # 2. 带 session 聊天（只传增量消息）
-curl -X POST http://localhost:8525/chat \
-  -H "X-API-Key: <key>" \
+curl -X POST http://127.0.0.1:8525/chat \
+  -H "X-API-Key: $LLM_GATEWAY_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "session_id": "sess_abc123",
-    "messages": [{"role": "user", "content": "你好呀"}],
+    "messages": [{"role": "user", "content": "给计数器重置写一个测试。"}],
     "caller": "app/chat"
   }'
 
 # 3. 运行时覆盖某个维度
-curl -X POST http://localhost:8525/chat \
-  -H "X-API-Key: <key>" \
+curl -X POST http://127.0.0.1:8525/chat \
+  -H "X-API-Key: $LLM_GATEWAY_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "session_id": "sess_abc123",
-    "messages": [{"role": "user", "content": "写个排序算法"}],
-    "dimension_overrides": {"knowledge": "你现在精通算法和数据结构"}
+    "messages": [{"role": "user", "content": "检查重启后的读数。"}],
+    "caller": "app/chat",
+    "dimension_overrides": {"knowledge": "只使用示例中的数据"}
   }'
 
 # 4. 无 session 调用（完全向后兼容）
-curl -X POST http://localhost:8525/chat \
-  -H "X-API-Key: <key>" \
+curl -X POST http://127.0.0.1:8525/chat \
+  -H "X-API-Key: $LLM_GATEWAY_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{"messages": [{"role": "user", "content": "hello"}], "caller": "test"}'
 
 # 5. 查看 session 历史
-curl http://localhost:8525/sessions/sess_abc123 \
-  -H "X-API-Key: <key>"
+curl http://127.0.0.1:8525/sessions/sess_abc123 \
+  -H "X-API-Key: $LLM_GATEWAY_API_KEY"
 
 # 6. 列出角色卡
-curl http://localhost:8525/role-cards \
-  -H "X-API-Key: <key>"
+curl http://127.0.0.1:8525/role-cards \
+  -H "X-API-Key: $LLM_GATEWAY_API_KEY"
 ```
 
 ---

@@ -1,28 +1,11 @@
-# ---------------------------------------------------------------------------
-# Exclude from Docker build context
-# ---------------------------------------------------------------------------
-
-# Git
-.git
-.gitignore
-
-# IDE
-.idea/
-.vscode/
-
-# Documentation (not needed in container)
-*.md
-LICENSE
-
-# Runtime logs (mounted as volume, not baked into image)
-logs/
-
-# Python caches
-__pycache__/
-*.py[cod]
-*.egg-info/
-
-# Dev / CI files
-.env
-.env.*
-.editorconfig
+# Build from an allowlist. Do not send runtime data or credentials.
+*
+!requirements.txt
+!llm_gateway/
+!llm_gateway/**/
+!llm_gateway/**/*.py
+!llm_gateway/*.py
+!config.yaml
+!data/
+!data/role_cards/
+!data/role_cards/demo-reviewer.yaml
