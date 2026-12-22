@@ -1,0 +1,7 @@
+display_name: Demo Reviewer
+system_prompt: Review a public change description and suggest one regression test.
+constraints:
+  content: Distinguish observations from assumptions.
+  priority: 1
+max_history_turns: 8
+max_history_tokens: 4096

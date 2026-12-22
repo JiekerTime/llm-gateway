@@ -13,7 +13,7 @@ class RoleCardModelTests(unittest.TestCase):
     def test_build_system_prompt_orders_sections_and_applies_overrides(self) -> None:
         card = RoleCard(
             name="architect",
-            display_name="GP Architect",
+            display_name="Demo Architect",
             system_prompt="Stay rigorous.",
             personality=RoleCardDimension(content="Analytical.", priority=5),
             constraints=RoleCardDimension(content="Do not invent facts.", priority=10),
@@ -29,7 +29,7 @@ class RoleCardModelTests(unittest.TestCase):
             }
         )
 
-        self.assertIn("## Identity\nYou are GP Architect.", prompt)
+        self.assertIn("## Identity\nYou are Demo Architect.", prompt)
         self.assertIn("## Core Instructions\nStay rigorous.", prompt)
         self.assertIn("## Personality\nAnalytical and terse.", prompt)
         self.assertIn("## Audience\nWrite for engineering leads.", prompt)
@@ -45,8 +45,8 @@ class StatelessRoleCardPreparationTests(unittest.IsolatedAsyncioTestCase):
             registry = RoleCardRegistry()
             registry.load_from_config(
                 {
-                    "gp-expert": {
-                        "display_name": "GP Expert",
+                    "demo-reviewer": {
+                        "display_name": "Demo Reviewer",
                         "system_prompt": "Hold the expert baseline.",
                         "constraints": {"content": "Answer precisely.", "priority": 1},
                     }
@@ -60,12 +60,12 @@ class StatelessRoleCardPreparationTests(unittest.IsolatedAsyncioTestCase):
                         {"role": "system", "content": "Caller-specific instruction."},
                         {"role": "user", "content": "Explain the tradeoff."},
                     ],
-                    caller="gp/test",
-                    role_card="gp-expert",
+                    caller="demo/test",
+                    role_card="demo-reviewer",
                 )
             )
 
-            self.assertEqual(prepared.role_card_name, "gp-expert")
+            self.assertEqual(prepared.role_card_name, "demo-reviewer")
             self.assertEqual(prepared.messages[0]["role"], "system")
             self.assertIn("Hold the expert baseline.", prepared.messages[0]["content"])
             self.assertEqual(prepared.messages[1]["content"], "Caller-specific instruction.")
@@ -78,7 +78,7 @@ class StatelessRoleCardPreparationTests(unittest.IsolatedAsyncioTestCase):
             await app_module._prepare_chat_request(
                 ChatRequest(
                     messages=[{"role": "user", "content": "hi"}],
-                    caller="gp/test",
+                    caller="demo/test",
                     role_card="missing-card",
                 )
             )

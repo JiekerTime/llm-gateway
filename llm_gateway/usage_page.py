@@ -274,7 +274,7 @@ USAGE_PAGE_HTML = """<!doctype html>
       </label>
       <label>
         Caller Prefix
-        <input id="caller" placeholder="gp/">
+        <input id="caller" placeholder="demo/">
       </label>
       <label>
         Limit
@@ -314,9 +314,6 @@ USAGE_PAGE_HTML = """<!doctype html>
       period: document.getElementById("period")
     };
 
-    els.apiKey.value = localStorage.getItem("llmGatewayApiKey") || "";
-    els.since.value = localStorage.getItem("llmGatewayUsageSince") || "24h";
-    els.caller.value = localStorage.getItem("llmGatewayUsageCaller") || "";
 
     function fmt(value) {
       return Number(value || 0).toLocaleString();
@@ -397,9 +394,6 @@ USAGE_PAGE_HTML = """<!doctype html>
         return;
       }
 
-      localStorage.setItem("llmGatewayApiKey", apiKey);
-      localStorage.setItem("llmGatewayUsageSince", since);
-      localStorage.setItem("llmGatewayUsageCaller", caller);
 
       els.refresh.disabled = true;
       setStatus("Loading usage data...", false);
@@ -457,7 +451,6 @@ USAGE_PAGE_HTML = """<!doctype html>
       });
     });
 
-    if (els.apiKey.value) refresh();
   </script>
 </body>
 </html>

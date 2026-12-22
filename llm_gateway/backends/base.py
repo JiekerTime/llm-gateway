@@ -56,6 +56,9 @@ class BaseBackend:
     ) -> AsyncIterator[StreamEvent]:
         raise NotImplementedError
 
+    async def close(self) -> None:
+        """Release resources at application shutdown."""
+
     async def health_check(self) -> bool:
         """Quick connectivity check. Override per backend."""
         return True

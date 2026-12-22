@@ -24,6 +24,8 @@ class DeepSeekBackend(BaseBackend):
         super().__init__(name, config)
         api_key_env = config.get("api_key_env", "DEEPSEEK_API_KEY")
         api_key = os.environ.get(api_key_env, "")
+        if not api_key.strip():
+            raise ValueError("Set the configured provider key environment variable")
         base_url = config.get("base_url", "https://api.deepseek.com")
         self._default_thinking: ThinkingMode | None = config.get("default_thinking")
 
@@ -124,10 +126,13 @@ class DeepSeekBackend(BaseBackend):
             usage=usage,
         )
 
+    async def close(self) -> None:
+        await self._client.close()
+
     async def health_check(self) -> bool:
         try:
-            await self._client.models.list()
-            return True
+            page = await self._client.models.list()
+            return any(model.id == self.default_model for model in page.data)
         except Exception:
             return False
 

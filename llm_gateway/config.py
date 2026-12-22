@@ -13,8 +13,10 @@ def load_config(path: str = "config.yaml") -> dict:
     with open(config_path, encoding="utf-8") as fh:
         config = yaml.safe_load(fh)
 
-    api_key = os.environ.get("LLM_GATEWAY_API_KEY")
-    if api_key:
-        config["api_key"] = api_key
-
+    if not isinstance(config, dict):
+        raise ValueError("Expected a YAML mapping")
+    key = os.environ.get("LLM_GATEWAY_API_KEY", "")
+    if not key or not key.isascii() or not key.isprintable() or key.strip() != key:
+        raise ValueError("Set LLM_GATEWAY_API_KEY to a non-empty ASCII value")
+    config["api_key"] = key
     return config
