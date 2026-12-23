@@ -43,6 +43,14 @@ curl -fsS http://127.0.0.1:8525/chat \
 
 Keep the gateway key separate from model-provider keys. Place custom YAML outside the checkout, or use an ignored `config.local.yaml` selected with `LLM_GATEWAY_CONFIG`. The server reads configuration at startup.
 
+## Translating a daily digest with Fairing
+
+[Fairing](https://github.com/ruoyitalk/fairing) builds an English reading list and can add Chinese titles and summaries. Its [translator](https://github.com/ruoyitalk/fairing/blob/434e78f1e3279e2747f2e76f9a292f690e43581e/fairing/translator.py#L107-L167) sends titles and excerpts from up to 25 articles per request. If a request fails or the model returns the wrong number of translations, Fairing keeps the English originals for that batch.
+
+The [client](https://github.com/ruoyitalk/fairing/blob/434e78f1e3279e2747f2e76f9a292f690e43581e/fairing/translator.py#L65-L97) calls `POST /chat` with a gateway key and the label `fairing/translation`. The gateway selects the backend, so you can switch models without changing Fairing or giving it a provider key. In `/usage`, filter by `fairing/translation` to see token use for the translation step.
+
+Fairing selects only articles marked public before sending them. The `/chat` route does not enforce that filter. This integration works with the optional OpenAI Responses route disabled.
+
 ## Send one public text request
 
 The `openai_responses` section is disabled by default. Add this top-level mapping to your local copy, replace the model placeholder with a model your account can use, supply `OPENAI_API_KEY` through the process environment and restart. The example limit is a local policy choice.
